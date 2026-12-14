@@ -35,15 +35,32 @@ enum GoodreadsClient {
                        "\\u0026": "&", "\\u003c": "<", "\\u003e": ">"]
         for (from, to) in escapes { html = html.replacingOccurrences(of: from, with: to) }
 
+        // Each book has a title block and, right after it, an author block:
+        //   <div class="gr_custom_title_123"><a ...>Title</a></div>
+        //   <div class="gr_custom_author_123">by <a ...>Author</a></div>
+        let titles = allMatches(#"class="gr_custom_title[^"]*"[^>]*>(.*?)</div>"#, in: html)
+        let authors = allMatches(#"class="gr_custom_author[^"]*"[^>]*>(.*?)</div>"#, in: html)
+
         var items: [Item] = []
-        for block in html.components(separatedBy: "gr_custom_each_container").dropFirst() {
-            guard block.contains("/book/show/"),
-                  let titleHTML = firstMatch(#"gr_custom_title[^>]*>(.*?)</div>"#, in: block) else { continue }
-            let title = clean(titleHTML)
-            let author = firstMatch(#"/author/show/[^"]*"[^>]*>(.*?)</a>"#, in: block).map(clean) ?? ""
-            if !title.isEmpty { items.append(Item(title: title, author: author)) }
+        for (index, title) in titles.enumerated() {
+            // Pair each title with the first author block that comes after it.
+            let next = index + 1 < titles.count ? titles[index + 1].location : Int.max
+            let author = authors.first { $0.location > title.location && $0.location < next }
+            let name = clean(title.text)
+            var by = author.map { clean($0.text) } ?? ""
+            if by.lowercased().hasPrefix("by ") { by = String(by.dropFirst(3)) }
+            if !name.isEmpty { items.append(Item(title: name, author: by)) }
         }
         return items
+    }
+
+    private static func allMatches(_ pattern: String, in text: String) -> [(location: Int, text: String)] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators, .caseInsensitive]) else { return [] }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, range: range).compactMap { m in
+            guard m.numberOfRanges > 1, let r = Range(m.range(at: 1), in: text) else { return nil }
+            return (m.range.location, String(text[r]))
+        }
     }
 
     private static func firstMatch(_ pattern: String, in text: String) -> String? {
