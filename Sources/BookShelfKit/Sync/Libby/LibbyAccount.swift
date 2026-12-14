@@ -16,7 +16,8 @@ struct LibbyShelf: Sendable {
     let holds: [LibbyShelfItem]
 }
 
-/// Links to your Libby account with a setup code, the same way Libby links a new device.
+/// Links to your Libby account the way Libby links a new device: this app shows
+/// an 8-digit code and you enter it in the Libby app.
 /// Reads your library cards, loans and holds.
 enum LibbyAccount {
     private static let base = "https://sentry.libbyapp.com"
@@ -33,21 +34,41 @@ enum LibbyAccount {
 
     static func disconnect() { Keychain.save("", for: keychainKey) }
 
-    /// Links using the 8-digit code Libby shows under Menu → Copy To Another Device.
-    static func connect(setupCode: String) async throws {
-        let code = setupCode.filter(\.isNumber)
-        guard code.count == 8 else { throw LibbyError.failed("The setup code should be 8 digits.") }
+    struct PairingCode {
+        let identity: String
+        let code: String
+        let expires: Date
+        /// "1234 5678"
+        var display: String { "\(code.prefix(4)) \(code.suffix(4))" }
+    }
 
-        let identity = try await chip(token: nil)
-        _ = try await request("POST", "/chip/clone/code", token: identity, json: ["code": code])
-        let linked = try await chip(token: identity)
-        Keychain.save(linked, for: keychainKey)
-
-        let shelf = try await sync()
-        if shelf.libraryKeys.isEmpty {
-            disconnect()
-            throw LibbyError.failed("That code didn't link any library cards. Codes expire quickly, so get a fresh one and try again.")
+    /// Step 1: get a code for this app to show. You type it into Libby under
+    /// Menu → Copy To Another Device → Enter Setup Code.
+    static func startPairing(identity existing: String? = nil) async throws -> PairingCode {
+        let identity: String
+        if let existing { identity = existing } else { identity = try await chip(token: nil) }
+        let data = try await request("GET", "/chip/clone/code", token: identity, json: nil)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = json["code"] else {
+            throw LibbyError.failed("Libby didn't return a setup code.")
         }
+        var code = "\(raw)".filter(\.isNumber)
+        while code.count < 8 { code = "0" + code }
+        let expiry = (json["expiry"] as? Double).map { Date(timeIntervalSince1970: $0) }
+            ?? Date().addingTimeInterval(60)
+        return PairingCode(identity: identity, code: code, expires: expiry)
+    }
+
+    /// Step 2: check whether you've entered the code in Libby yet.
+    /// Returns true once Libby has linked your library cards to this app.
+    static func checkPairing(_ pairing: PairingCode) async -> Bool {
+        guard let data = try? await request("GET", "/chip/sync", token: pairing.identity, json: nil),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cards = json["cards"] as? [Any], !cards.isEmpty else { return false }
+        // Refresh the identity so it carries the linked cards, then keep it.
+        let linked = (try? await chip(token: pairing.identity)) ?? pairing.identity
+        Keychain.save(linked, for: keychainKey)
+        return true
     }
 
     static func sync() async throws -> LibbyShelf {

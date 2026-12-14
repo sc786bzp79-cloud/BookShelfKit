@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 struct SyncView: View {
     @EnvironmentObject var store: LibraryStore
     @State private var confirmReset = false
-    @State private var libbyCode = ""
     @State private var showCSVImporter = false
 
     private var anyBusy: Bool {
@@ -58,19 +57,24 @@ struct SyncView: View {
                     }
                     .disabled(store.isSyncingLibbyAccount)
                     Button("Unlink Libby", role: .destructive) { store.disconnectLibby() }
-                } else {
-                    HStack {
-                        TextField("8-digit setup code", text: $libbyCode)
-                            .keyboardType(.numberPad)
-                        Button("Link") {
-                            let code = libbyCode
-                            Task {
-                                await store.connectLibby(setupCode: code)
-                                if store.libbyConnected { libbyCode = "" }
-                            }
+                } else if let pairing = store.libbyPairing {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Enter this code in the Libby app:").font(.subheadline)
+                        Text(pairing.display)
+                            .font(.system(size: 40, weight: .bold, design: .monospaced))
+                            .textSelection(.enabled)
+                        Text("In Libby: Menu → Copy To Another Device → Enter Setup Code. Keep this screen open; it links automatically, and the code refreshes if it expires.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        HStack {
+                            ProgressView()
+                            Text("Waiting for Libby…").font(.footnote).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Cancel") { store.cancelLibbyPairing() }
                         }
-                        .disabled(libbyCode.filter(\.isNumber).count != 8)
                     }
+                    .padding(.vertical, 4)
+                } else {
+                    Button("Link Libby") { store.startLibbyPairing() }
                 }
                 if !store.libbyAccountStatus.isEmpty {
                     Text(store.libbyAccountStatus).font(.footnote).foregroundStyle(.secondary)
@@ -88,7 +92,7 @@ struct SyncView: View {
             } header: {
                 Text("Libby")
             } footer: {
-                Text("To link: in the Libby app, open the menu, tap Copy To Another Device, and follow the steps until it shows an 8-digit setup code. Enter it here within a minute. Wait times are checked for every book you haven't read, owned or not.")
+                Text("Tap Link Libby to get a code, then enter it in the Libby app under Menu → Copy To Another Device → Enter Setup Code. Wait times are checked for every book you haven't read, owned or not.")
             }
 
             // MARK: Goodreads

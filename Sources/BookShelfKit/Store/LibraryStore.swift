@@ -510,15 +510,48 @@ final class LibraryStore: ObservableObject {
         isSyncingAudible = false
     }
 
-    func connectLibby(setupCode: String) async {
-        libbyAccountStatus = "Linking…"
-        do {
-            try await LibbyAccount.connect(setupCode: setupCode)
-            libbyConnected = true
-            await syncLibbyAccount()
-        } catch {
-            libbyAccountStatus = error.localizedDescription
+    @Published var libbyPairing: LibbyAccount.PairingCode?
+    private var pairingTask: Task<Void, Never>?
+
+    /// Shows a code to enter in Libby, then waits (up to 5 minutes) for you to enter it.
+    func startLibbyPairing() {
+        pairingTask?.cancel()
+        libbyAccountStatus = "Getting a code…"
+        pairingTask = Task {
+            do {
+                var pairing = try await LibbyAccount.startPairing()
+                libbyPairing = pairing
+                libbyAccountStatus = ""
+                let giveUp = Date().addingTimeInterval(300)
+                while !Task.isCancelled && Date() < giveUp {
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                    if await LibbyAccount.checkPairing(pairing) {
+                        libbyPairing = nil
+                        libbyConnected = true
+                        await syncLibbyAccount()
+                        return
+                    }
+                    // Codes expire after about a minute; get a fresh one when needed.
+                    if pairing.expires.timeIntervalSinceNow < 5 {
+                        pairing = try await LibbyAccount.startPairing(identity: pairing.identity)
+                        libbyPairing = pairing
+                    }
+                }
+                if !Task.isCancelled {
+                    libbyPairing = nil
+                    libbyAccountStatus = "Timed out. Tap Link Libby to try again."
+                }
+            } catch {
+                libbyPairing = nil
+                libbyAccountStatus = error.localizedDescription
+            }
         }
+    }
+
+    func cancelLibbyPairing() {
+        pairingTask?.cancel()
+        libbyPairing = nil
+        libbyAccountStatus = ""
     }
 
     func disconnectLibby() {
