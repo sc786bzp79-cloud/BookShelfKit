@@ -33,7 +33,7 @@ struct ListCheckView: View {
             ScrollViewReader { proxy in
                 List {
                     if store.claudeKey.isEmpty {
-                        Text("Add your Claude API key in the Sync tab to use this.")
+                        Text("Add your Claude API key in the Accounts tab to use this.")
                             .foregroundStyle(.secondary)
                     } else if store.chat.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
@@ -174,6 +174,7 @@ struct ReplyView: View {
             ForEach(books) { pick in
                 PickCheckRow(pick: pick,
                              status: store.status(of: pick),
+                             libby: store.pickLibby[pick.id],
                              isSelected: selected.contains(pick.id)) {
                     if selected.contains(pick.id) { selected.remove(pick.id) } else { selected.insert(pick.id) }
                 }
@@ -209,6 +210,7 @@ struct ReplyView: View {
 struct PickCheckRow: View {
     let pick: ListPick
     let status: PickStatus
+    var libby: LibbyResult? = nil
     let isSelected: Bool
     let onToggle: () -> Void
 
@@ -226,8 +228,21 @@ struct PickCheckRow: View {
                     }
                     Text(pick.author).font(.caption).foregroundStyle(.secondary)
                     Text(pick.reason).font(.caption)
-                    if status != .new {
-                        Badge(text: status.label, color: .gray)
+                    HStack(spacing: 6) {
+                        if status != .new {
+                            Badge(text: status.label, color: .gray)
+                        }
+                        if let libby {
+                            if let a = libby.audiobook {
+                                Badge(text: "Libby audio: \(a.summary)", color: a.available ? Color.green : Color.orange)
+                            }
+                            if let e = libby.ebook {
+                                Badge(text: "Libby ebook: \(e.summary)", color: e.available ? Color.green : Color.orange)
+                            }
+                            if libby.audiobook == nil && libby.ebook == nil {
+                                Badge(text: "Not on Libby", color: .gray)
+                            }
+                        }
                     }
                 }
             }

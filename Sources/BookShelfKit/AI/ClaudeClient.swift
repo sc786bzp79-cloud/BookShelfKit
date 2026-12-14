@@ -20,7 +20,7 @@ enum ClaudeClient {
         var errorDescription: String? {
             switch self {
             case .http(let code, let message):
-                return code == 401 ? "Your Claude API key was rejected. Check it in the Sync tab." : "Claude error \(code): \(message)"
+                return code == 401 ? "Your Claude API key was rejected. Check it in the Accounts tab." : "Claude error \(code): \(message)"
             case .badReply:
                 return "Claude's reply couldn't be read. Try again."
             }

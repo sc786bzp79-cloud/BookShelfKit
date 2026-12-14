@@ -31,7 +31,7 @@ struct BookDetailView: View {
                 Section("Where to get it") {
                     LabeledContent("Audible", value: book.audible == .owned ? "Owned" : book.audible == .wishlist ? "On wishlist" : "Not owned")
                     if store.libbyLibraryKey.isEmpty {
-                        Text("Add your library in the Sync tab to see Libby availability.").foregroundStyle(.secondary)
+                        Text("Link Libby in the Accounts tab to see availability.").foregroundStyle(.secondary)
                     } else if book.libbyCheckedAt == nil {
                         Text("Checking Libby…").foregroundStyle(.secondary)
                     } else {

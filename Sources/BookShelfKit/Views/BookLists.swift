@@ -20,6 +20,14 @@ struct BookListView: View {
                 .pickerStyle(.segmented)
                 Toggle("Only books I can start now", isOn: $onlyStartNow)
             }
+            if store.books.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("No books yet").font(.headline)
+                    Text("Open the Accounts tab to sign in to Audible, link Libby and add your Goodreads profile. Your books will appear here.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            }
             ForEach(books) { book in
                 NavigationLink {
                     BookDetailView(bookID: book.id)

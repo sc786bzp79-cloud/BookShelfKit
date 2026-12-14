@@ -98,6 +98,21 @@ extension Book {
         case .wishlist: out.append(("Audible wishlist", Color.purple.opacity(0.7)))
         case nil: break
         }
+        if libbyShelf == "loan" {
+            out.append(("Libby loan", .green))
+        } else if libbyShelf == "hold" {
+            if libbyHoldReady == true {
+                out.append(("Libby hold ready", .green))
+            } else {
+                var text = "Libby hold"
+                if let p = libbyHoldPosition { text += " #\(p)" }
+                if let d = libbyHoldWaitDays, d > 0 { text += d >= 7 ? " · ~\(Int((Double(d) / 7).rounded())) wk" : " · ~\(d) days" }
+                out.append((text, .orange))
+            }
+        }
+        if let p = audibleProgress, audible == .owned, p > 0, audibleFinished != true {
+            out.append(("\(Int(p))% listened", .purple))
+        }
         if appWishlist == true {
             out.append(("App wishlist", .teal))
         }

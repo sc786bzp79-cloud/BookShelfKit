@@ -20,13 +20,12 @@ struct ContentView: View {
             NavigationStack { BookListView(title: "Read", filter: .read) }
                 .tabItem { Label("Read", systemImage: "checkmark.circle") }
             NavigationStack { SyncView() }
-                .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+                .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
         }
         .environmentObject(store)
         .task {
-            // Fill in anything missing each time the app opens.
-            await store.fetchDetails()
-            await store.checkLibby()
+            // Refresh connected accounts and fill in anything missing each time the app opens.
+            await store.syncAll()
         }
     }
 }

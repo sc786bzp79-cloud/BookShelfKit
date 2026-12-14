@@ -44,6 +44,17 @@ struct Book: Identifiable, Codable, Hashable {
 
     /// Added to the wishlist inside this app (e.g. from a list Claude checked).
     var appWishlist: Bool? = nil
+
+    // From your Audible account
+    var audibleASIN: String? = nil
+    var audibleFinished: Bool? = nil
+    var audibleProgress: Double? = nil
+
+    // From your Libby account: "loan" or "hold"
+    var libbyShelf: String? = nil
+    var libbyHoldReady: Bool? = nil
+    var libbyHoldPosition: Int? = nil
+    var libbyHoldWaitDays: Int? = nil
 }
 
 extension Book {
@@ -111,13 +122,18 @@ extension Book {
 
     /// True when you could start it today: you own it, or Libby has it available now.
     var canStartNow: Bool {
-        audible == .owned || libbyAudiobook?.available == true || libbyEbook?.available == true
+        audible == .owned || libbyShelf == "loan" || libbyHoldReady == true
+            || libbyAudiobook?.available == true || libbyEbook?.available == true
     }
+
+    var isRead: Bool { goodreads == .read || audibleFinished == true }
 
     /// Short availability description for Claude's prompt.
     var availabilityNote: String {
         var parts: [String] = []
         if audible == .owned { parts.append("owned on Audible") }
+        if libbyShelf == "loan" { parts.append("borrowed on Libby now") }
+        if libbyShelf == "hold" { parts.append(libbyHoldReady == true ? "Libby hold ready to borrow" : "on hold at Libby") }
         if let a = libbyAudiobook { parts.append("Libby audiobook: \(a.summary)") }
         if let e = libbyEbook { parts.append("Libby ebook: \(e.summary)") }
         if libbyCheckedAt != nil && libbyAudiobook == nil && libbyEbook == nil { parts.append("not at library") }
@@ -131,14 +147,14 @@ enum BookFilter: Equatable {
     func includes(_ b: Book) -> Bool {
         switch self {
         case .have:
-            return b.goodreads == .currentlyReading || (b.audible == .owned && b.goodreads != .read)
+            return !b.isRead && (b.goodreads == .currentlyReading || b.audible == .owned || b.libbyShelf == "loan")
         case .wishlist:
             // Includes books you already own, so the list can show that you own them.
-            return b.goodreads != .read
+            return !b.isRead
                 && b.goodreads != .currentlyReading
-                && b.isWishlisted
+                && (b.isWishlisted || b.libbyShelf == "hold")
         case .read:
-            return b.goodreads == .read
+            return b.isRead
         case .missingFromGoodreads:
             return b.goodreads == nil
         }

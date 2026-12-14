@@ -113,7 +113,7 @@ final class LibraryStore: ObservableObject {
 
     func syncGoodreads() async {
         guard !isSyncing else { return }
-        guard !goodreadsUserID.trimmingCharacters(in: .whitespaces).isEmpty else {
+        guard !goodreadsNumericID.isEmpty else {
             syncStatus = "Enter your Goodreads user ID first. It's the number in your profile link: goodreads.com/user/show/NUMBER-name."
             return
         }
@@ -125,7 +125,7 @@ final class LibraryStore: ObservableObject {
         // Order matters: a book on both Read and Currently Reading ends up as Reading.
         for shelf in [GoodreadsShelf.toRead, .read, .currentlyReading] {
             do {
-                let items = try await GoodreadsClient.fetchShelf(userID: goodreadsUserID, shelf: shelf)
+                let items = try await GoodreadsClient.fetchShelf(userID: goodreadsNumericID, shelf: shelf)
                 if items.isEmpty {
                     report.append("\(shelf.label): no books found")
                     continue
@@ -206,7 +206,7 @@ final class LibraryStore: ObservableObject {
         guard !isCheckingLibby, !libbyLibraryKey.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         let cutoff = Date().addingTimeInterval(-12 * 3600)
         let todo = books
-            .filter { $0.goodreads != .read }
+            .filter { !$0.isRead }
             .filter { force || ($0.libbyCheckedAt ?? .distantPast) < cutoff }
             .map { (id: $0.id, title: $0.searchTitle, author: $0.firstAuthor) }
         guard !todo.isEmpty else { libbyStatus = "Libby is up to date."; return }
@@ -272,8 +272,8 @@ final class LibraryStore: ObservableObject {
         let earlier = read.dropFirst(15).map(\.title).joined(separator: "; ")
         let reading = books.filter { $0.goodreads == .currentlyReading }.map(line).joined(separator: "\n")
         let candidates = books
-            .filter { $0.goodreads != .read && $0.goodreads != .currentlyReading }
-            .filter { $0.audible != nil || $0.goodreads == .toRead || $0.queuePosition != nil }
+            .filter { !$0.isRead && $0.goodreads != .currentlyReading }
+            .filter { $0.audible != nil || $0.isWishlisted || $0.libbyShelf != nil || $0.queuePosition != nil }
             .sorted { ($0.canStartNow ? 0 : 1) < ($1.canStartNow ? 0 : 1) }
             .map(line).joined(separator: "\n")
         let moodText = mood.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -349,6 +349,7 @@ final class LibraryStore: ObservableObject {
                                                   maxTokens: 4000)
             let reply = try ClaudeClient.decodeJSON(ListReply.self, from: raw)
             chat.append(ChatTurn(isUser: false, text: reply.message, reply: reply, rawReply: raw))
+            checkLibby(for: reply.books ?? [])
         } catch {
             chatError = error.localizedDescription
             chat.removeLast() // drop the unanswered message so it can be resent
@@ -382,7 +383,7 @@ final class LibraryStore: ObservableObject {
         let recent = read.prefix(20).map { "- \($0.title) by \($0.author)" }.joined(separator: "\n")
         let allRead = read.map(\.title).joined(separator: "; ")
         let reading = books.filter { $0.goodreads == .currentlyReading }.map(\.title).joined(separator: "; ")
-        let lists = books.filter { $0.goodreads != .read && ($0.isWishlisted || $0.audible == .owned) }
+        let lists = books.filter { !$0.isRead && ($0.isWishlisted || $0.audible == .owned || $0.libbyShelf != nil) }
             .map(\.title).joined(separator: "; ")
         return """
         About the reader:
@@ -401,7 +402,7 @@ final class LibraryStore: ObservableObject {
         guard let b = book(matching: pick.title) else {
             return pick.alreadyRead == true ? .read : .new
         }
-        if b.goodreads == .read { return .read }
+        if b.isRead { return .read }
         if b.audible == .owned { return .owned }
         if b.isWishlisted || b.goodreads == .currentlyReading || b.queuePosition != nil { return .onLists }
         return .new
@@ -423,6 +424,214 @@ final class LibraryStore: ObservableObject {
             await checkLibby()
         }
         return added
+    }
+
+    // MARK: Account connections
+
+    /// Accepts either the number or a whole profile link like goodreads.com/user/show/12345-name.
+    var goodreadsNumericID: String {
+        guard let r = goodreadsUserID.range(of: "[0-9]+", options: .regularExpression) else { return "" }
+        return String(goodreadsUserID[r])
+    }
+
+    @Published var audibleConnected = AudibleAuth.isSignedIn
+    @Published var audibleLogin: AudibleAuth.LoginSession?
+    @Published var isSyncingAudible = false
+    @Published var audibleStatus = ""
+
+    @Published var libbyConnected = LibbyAccount.isConnected
+    @Published var isSyncingLibbyAccount = false
+    @Published var libbyAccountStatus = ""
+
+    @Published var goodreadsImportStatus = ""
+
+    func startAudibleLogin() {
+        audibleLogin = AudibleAuth.startLogin()
+    }
+
+    func finishAudibleLogin(code: String) async {
+        guard let session = audibleLogin else { return }
+        audibleLogin = nil
+        audibleStatus = "Signing in…"
+        do {
+            try await AudibleAuth.register(code: code, session: session)
+            audibleConnected = true
+            await syncAudible()
+        } catch {
+            audibleStatus = error.localizedDescription
+        }
+    }
+
+    func disconnectAudible() {
+        AudibleAuth.signOut()
+        audibleConnected = false
+        audibleStatus = "Signed out. You can also remove \"Audible for iPhone\" from your Amazon devices list."
+    }
+
+    func syncAudible() async {
+        guard audibleConnected, !isSyncingAudible else { return }
+        isSyncingAudible = true
+        audibleStatus = "Syncing Audible…"
+        do {
+            async let lib = AudibleClient.library()
+            async let wish = AudibleClient.wishlist()
+            let (library, wishlist) = try await (lib, wish)
+
+            var updated = books
+            let ownedASINs = Set(library.map(\.asin))
+            for item in library {
+                Book.upsert(title: item.title, author: item.author, into: &updated) {
+                    $0.audible = .owned
+                    $0.audibleASIN = item.asin
+                    $0.audibleFinished = item.isFinished
+                    $0.audibleProgress = item.percentComplete
+                    if $0.audioMinutes == nil { $0.audioMinutes = item.minutes }
+                    if $0.coverURL == nil { $0.coverURL = item.cover }
+                }
+            }
+            // The wishlist comes back complete, so anything no longer on it comes off.
+            let wishKeys = Set(wishlist.map { Book.key($0.title) })
+            for i in updated.indices where updated[i].audible == .wishlist && !wishKeys.contains(Book.key(updated[i].title)) {
+                updated[i].audible = nil
+            }
+            for item in wishlist where !ownedASINs.contains(item.asin) {
+                Book.upsert(title: item.title, author: item.author, into: &updated) {
+                    if $0.audible != .owned { $0.audible = .wishlist }
+                    $0.audibleASIN = item.asin
+                    if $0.audioMinutes == nil { $0.audioMinutes = item.minutes }
+                    if $0.coverURL == nil { $0.coverURL = item.cover }
+                }
+            }
+            books = updated
+            audibleStatus = "\(library.count) in your library, \(wishlist.count) on your wishlist. Synced \(Date().formatted(date: .omitted, time: .shortened))."
+        } catch {
+            audibleStatus = error.localizedDescription
+        }
+        isSyncingAudible = false
+    }
+
+    func connectLibby(setupCode: String) async {
+        libbyAccountStatus = "Linking…"
+        do {
+            try await LibbyAccount.connect(setupCode: setupCode)
+            libbyConnected = true
+            await syncLibbyAccount()
+        } catch {
+            libbyAccountStatus = error.localizedDescription
+        }
+    }
+
+    func disconnectLibby() {
+        LibbyAccount.disconnect()
+        libbyConnected = false
+        libbyAccountStatus = "Disconnected."
+    }
+
+    func syncLibbyAccount() async {
+        guard libbyConnected, !isSyncingLibbyAccount else { return }
+        isSyncingLibbyAccount = true
+        do {
+            let shelf = try await LibbyAccount.sync()
+            if libbyLibraryKey.isEmpty, let key = shelf.libraryKeys.first {
+                libbyLibraryKey = key
+            }
+            var updated = books
+            // Loans and holds come back complete, so clear the old ones first.
+            for i in updated.indices where updated[i].libbyShelf != nil {
+                updated[i].libbyShelf = nil
+                updated[i].libbyHoldReady = nil
+                updated[i].libbyHoldPosition = nil
+                updated[i].libbyHoldWaitDays = nil
+            }
+            for loan in shelf.loans {
+                Book.upsert(title: loan.title, author: loan.author, into: &updated) { $0.libbyShelf = "loan" }
+            }
+            for hold in shelf.holds {
+                Book.upsert(title: hold.title, author: hold.author, into: &updated) {
+                    if $0.libbyShelf != "loan" {
+                        $0.libbyShelf = "hold"
+                        $0.libbyHoldReady = hold.isReady
+                        $0.libbyHoldPosition = hold.holdPosition
+                        $0.libbyHoldWaitDays = hold.waitDays
+                    }
+                }
+            }
+            books = updated
+            libbyAccountStatus = "\(shelf.loans.count) loans, \(shelf.holds.count) holds. Synced \(Date().formatted(date: .omitted, time: .shortened))."
+        } catch {
+            libbyAccountStatus = error.localizedDescription
+        }
+        isSyncingLibbyAccount = false
+    }
+
+    func importGoodreadsCSV(from url: URL) {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            goodreadsImportStatus = "Couldn't open that file."
+            return
+        }
+        let rows = GoodreadsCSV.parse(String(decoding: data, as: UTF8.self))
+        guard !rows.isEmpty else {
+            goodreadsImportStatus = "That doesn't look like a Goodreads export."
+            return
+        }
+        var updated = books
+        for shelf in GoodreadsShelf.allCases {
+            let onShelf = rows.filter { $0.shelf == shelf }.sorted { $0.sortDate > $1.sortDate }
+            for (rank, row) in onShelf.enumerated() {
+                Book.upsert(title: row.title, author: row.author, into: &updated) {
+                    $0.goodreads = shelf
+                    $0.shelfRank = rank
+                    if $0.pageCount == nil { $0.pageCount = row.pages }
+                    if $0.firstPublished == nil { $0.firstPublished = row.year }
+                }
+            }
+        }
+        books = updated
+        goodreadsImportStatus = "Imported \(rows.count) books from Goodreads."
+        Task {
+            await fetchDetails()
+            await checkLibby()
+        }
+    }
+
+    /// Syncs every connected account, then fills in details and library availability.
+    func syncAll() async {
+        if !goodreadsNumericID.isEmpty { await syncGoodreads() }
+        await syncAudible()
+        await syncLibbyAccount()
+        await fetchDetails()
+        await checkLibby()
+    }
+
+    // MARK: Libby wait times for books Claude found in a list
+
+    @Published var pickLibby: [String: LibbyResult] = [:]
+
+    private func checkLibby(for picks: [ListPick]) {
+        let key = libbyLibraryKey
+        guard !key.isEmpty else { return }
+        let todo = picks.filter { pickLibby[$0.id] == nil }
+        Task {
+            for start in stride(from: 0, to: todo.count, by: 4) {
+                let chunk = Array(todo[start..<min(start + 4, todo.count)])
+                let results = await withTaskGroup(of: (String, LibbyResult?).self, returning: [(String, LibbyResult?)].self) { group in
+                    for pick in chunk {
+                        let title = pick.title
+                        let author = pick.author
+                        let id = pick.id
+                        group.addTask { (id, await LibbyClient.check(libraryKey: key, title: title, author: author)) }
+                    }
+                    var out: [(String, LibbyResult?)] = []
+                    for await r in group { out.append(r) }
+                    return out
+                }
+                for (id, r) in results {
+                    pickLibby[id] = r ?? LibbyResult(audiobook: nil, ebook: nil)
+                }
+            }
+        }
     }
 
     // MARK: Saving

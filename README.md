@@ -19,4 +19,4 @@ struct MyApp: App {
 }
 ```
 
-Settings such as your Goodreads user ID, Libby library code and Claude API key are entered in the app's Sync tab and stored on the device (the API key in the Keychain).
+Accounts are connected inside the app's Accounts tab: Audible (sign in on Amazon's page), Libby (8-digit setup code), Goodreads (profile link, plus optional CSV import) and a Claude API key. Sign-ins and keys are stored in the device Keychain; nothing personal is stored in this repository.

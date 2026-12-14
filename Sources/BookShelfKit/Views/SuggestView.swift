@@ -10,7 +10,7 @@ struct SuggestView: View {
         List {
             if store.claudeKey.isEmpty {
                 Section {
-                    Text("Add your Claude API key in the Sync tab to get suggestions.")
+                    Text("Add your Claude API key in the Accounts tab to get suggestions.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -40,7 +40,7 @@ struct SuggestView: View {
                     Text(error).font(.footnote).foregroundStyle(.red)
                 }
                 if store.libbyLibraryKey.isEmpty {
-                    Text("Tip: add your library in Sync so suggestions can favor books available on Libby right now.")
+                    Text("Tip: link Libby in Accounts so suggestions can favor books available right now.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
