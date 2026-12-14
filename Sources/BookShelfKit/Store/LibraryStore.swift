@@ -113,6 +113,10 @@ final class LibraryStore: ObservableObject {
 
     func syncGoodreads() async {
         guard !isSyncing else { return }
+        guard !goodreadsUserID.trimmingCharacters(in: .whitespaces).isEmpty else {
+            syncStatus = "Enter your Goodreads user ID first. It's the number in your profile link: goodreads.com/user/show/NUMBER-name."
+            return
+        }
         isSyncing = true
         syncStatus = "Syncing…"
         var updated = books
@@ -141,7 +145,10 @@ final class LibraryStore: ObservableObject {
                 }
                 report.append("\(shelf.label): \(items.count) books")
             } catch {
-                report.append("\(shelf.label): failed (\(error.localizedDescription))")
+                let reason = (error as? URLError)?.code == .badServerResponse
+                    ? "Goodreads didn't recognize that user ID"
+                    : error.localizedDescription
+                report.append("\(shelf.label): failed (\(reason))")
             }
         }
 
